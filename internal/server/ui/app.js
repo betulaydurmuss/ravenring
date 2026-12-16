@@ -423,7 +423,7 @@ async function findingsPage(arg) {
       const open = ui.open.has(key);
       return h('li', { class: `finding ${f.level}${open ? ' open' : ''}` },
         h('button', { class: 'finding-row', 'aria-expanded': String(open), onclick: () => { if (open) ui.open.delete(key); else ui.open.add(key); draw(); } },
-          level(f.level), h('span', { class: 'title' }, f.title), h('span', { class: 'code' }, f.code), h('span', { class: 'count' }, f.count > 1 ? `×${num(f.count)}` : ''), h('span', { class: 'when' }, since(f.last))),
+          level(f.level), h('span', { class: 'title' }, f.title), h('span', { class: 'code' }, f.code), h('span', { class: 'subject' }, f.subject), h('span', { class: 'count' }, f.count > 1 ? `×${num(f.count)}` : ''), h('span', { class: 'when' }, since(f.last))),
         open ? h('div', { class: 'finding-body', id: `f${i}` },
           h('p', {}, 'Subject ', subjectOf(f), f.router && f.kind !== 'router' ? [' · router ', routerLink(f.router)] : null, ` · ${clock(f.first)} – ${clock(f.last)}`),
           h('p', { class: 'text' }, f.text),
