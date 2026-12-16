@@ -2,11 +2,14 @@ package audit
 
 import (
 	"cmp"
+	"fmt"
 	"net/netip"
 	"slices"
 	"time"
 
+	"github.com/betulaydurmuss/ravenring/internal/ndp"
 	"github.com/betulaydurmuss/ravenring/internal/packet"
+	"github.com/betulaydurmuss/ravenring/internal/policy"
 )
 
 // Stats returns the counters.
@@ -194,6 +197,109 @@ func (a *Auditor) Summarize() Summary {
 		s.Verdict = VerdictClean
 	}
 	return s
+}
+
+// culprit lists the findings that blame the router itself, rather than
+// someone acting in its name.
+var culprit = map[string]bool{
+	"rogue-router": true, "not-link-local": true, "hop-limit": true,
+	"ra-guard-evasion": true, "bad-mtu": true, "malformed": true,
+}
+
+// Learn writes a policy from what was seen: every router that advertised
+// with nothing wrong in what it sent itself, the prefixes, DNS servers and
+// domains those routers handed out, and the settings they all agree on.
+// Routers left out are returned with the reason.
+func (a *Auditor) Learn() (*policy.Policy, []string) {
+	blamed := map[string]string{}
+	for _, f := range a.Findings() {
+		if culprit[f.Code] && f.Router != "" && blamed[f.Router] == "" {
+			blamed[f.Router] = f.Code + " finding"
+		}
+	}
+	p := &policy.Policy{Routers: []policy.Router{}, Prefixes: []netip.Prefix{}, DNS: []netip.Addr{}, Domains: []string{}}
+	var skipped []string
+	var mtus, hops []uint32
+	var managed, other []bool
+	for _, r := range a.Routers() {
+		why := blamed[r.Addr.String()]
+		switch {
+		case why != "":
+		case r.RAs == 0:
+			why = "only others spoke in its name"
+		case r.RA.RouterLifetime == 0 && r.Kills == r.RAs:
+			why = "never offered itself as a default router"
+		}
+		if why != "" {
+			skipped = append(skipped, fmt.Sprintf("%s left out: %s", r.Addr, why))
+			continue
+		}
+		pr := policy.Router{Addr: r.Addr, Name: r.Name, MaxPref: maxPref(r.Points)}
+		if len(r.MACs) == 1 {
+			pr.MAC, pr.HasMAC = r.MACs[0], true
+		}
+		p.Routers = append(p.Routers, pr)
+		for _, x := range r.RA.Prefixes {
+			if x.Valid != 0 && !slices.Contains(p.Prefixes, x.Prefix) {
+				p.Prefixes = append(p.Prefixes, x.Prefix)
+			}
+		}
+		for _, d := range r.RA.RDNSS {
+			if !slices.Contains(p.DNS, d) {
+				p.DNS = append(p.DNS, d)
+			}
+		}
+		for _, d := range r.RA.DNSSL {
+			if !slices.Contains(p.Domains, d) {
+				p.Domains = append(p.Domains, d)
+			}
+		}
+		if r.RA.MTU != 0 {
+			mtus = append(mtus, r.RA.MTU)
+		}
+		if r.RA.CurHopLimit != 0 {
+			hops = append(hops, uint32(r.RA.CurHopLimit))
+		}
+		managed = append(managed, r.RA.Managed)
+		other = append(other, r.RA.Other)
+	}
+	if v, ok := same(mtus); ok && v >= 1280 {
+		p.MTU = v
+	}
+	if v, ok := same(hops); ok {
+		p.HopLimit = uint8(v) //nolint:gosec // came from a uint8
+	}
+	if v, ok := same(managed); ok {
+		p.Managed = &v
+	}
+	if v, ok := same(other); ok {
+		p.Other = &v
+	}
+	return p, skipped
+}
+
+// maxPref is the highest preference on a timeline, but at least medium.
+func maxPref(pts []Point) ndp.Pref {
+	best := ndp.PrefMedium
+	for _, pt := range pts {
+		if pt.Mark == "" && pt.Pref != ndp.PrefReserved && pt.Pref > best {
+			best = pt.Pref
+		}
+	}
+	return best
+}
+
+func same[T comparable](v []T) (T, bool) {
+	var zero T
+	if len(v) == 0 {
+		return zero, false
+	}
+	for _, x := range v[1:] {
+		if x != v[0] {
+			return zero, false
+		}
+	}
+	return v[0], true
 }
 
 // MACOwner says which neighbors a MAC address was seen with, for the

@@ -421,6 +421,48 @@ func TestAddressKinds(t *testing.T) {
 	}
 }
 
+func TestLearn(t *testing.T) {
+	a := New(Options{})
+	m := goodRA()
+	m.DNSSL = []string{"corp.example"}
+	a.Feed(at(0), raFrom(gw, gwMAC, m))
+	b := goodRA()
+	b.Pref = ndp.PrefLow
+	a.Feed(at(1), raFrom(backup, bkMAC, b))
+	// A router hiding its advertisement from RA guard is left out; the
+	// gateway, impersonated, is not to blame and stays.
+	hidden := raFrom(evil, evilMAC, goodRA())
+	hidden.Ext = []uint8{packet.DestOpts}
+	a.Feed(at(2), hidden)
+	a.Feed(at(3), raFrom(gw, evilMAC, goodRA()))
+	p, skipped := a.Learn()
+	if len(p.Routers) != 2 || p.Routers[0].Addr != gw || !p.Routers[0].HasMAC || p.Routers[0].MaxPref != ndp.PrefMedium {
+		t.Fatalf("%+v", p.Routers)
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0], "fe80::bad left out: ra-guard-evasion finding") {
+		t.Fatal(skipped)
+	}
+	if len(p.Prefixes) != 1 || p.Prefixes[0] != pfx || len(p.DNS) != 1 || len(p.Domains) != 1 || p.MTU != 1500 || p.HopLimit != 64 {
+		t.Fatalf("%+v", p)
+	}
+	if p.Managed == nil || *p.Managed || p.Other == nil || !*p.Other {
+		t.Fatalf("%+v", p)
+	}
+	// The learned policy finds nothing wrong with the routers it came from.
+	var text strings.Builder
+	_ = policy.Format(&text, p, "")
+	pol, err := policy.Load(strings.NewReader(text.String()), "learned")
+	if err != nil {
+		t.Fatal(err, text.String())
+	}
+	b2 := New(Options{Policy: pol})
+	b2.Feed(at(0), raFrom(gw, gwMAC, m))
+	b2.Feed(at(1), raFrom(backup, bkMAC, b))
+	if fs := b2.Findings(); len(fs) != 0 {
+		t.Fatalf("%+v", fs)
+	}
+}
+
 func TestLimits(t *testing.T) {
 	a := New(Options{MaxFindings: 2, MaxNeighbors: 3, MaxPrefixes: 1})
 	for i := range 5 {
