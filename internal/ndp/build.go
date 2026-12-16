@@ -79,6 +79,23 @@ func Marshal(m Msg, src, dst netip.Addr, raw ...[]byte) []byte {
 		b = append(b, OptDNSSL, uint8((len(body)+2)/8)) //nolint:gosec // short
 		b = append(b, body...)
 	}
+	if m.PREF64.IsValid() {
+		plc := uint16(0)
+		for code, bits := range plcBits {
+			if bits == m.PREF64.Bits() {
+				plc = code
+			}
+		}
+		b = append(b, OptPREF64, 2)
+		b = binary.BigEndian.AppendUint16(b, uint16(m.PREF64Life/8)<<3|plc) //nolint:gosec // scaled lifetime is 13 bits
+		a := m.PREF64.Masked().Addr().As16()
+		b = append(b, a[:12]...)
+	}
+	if m.Captive != "" {
+		body := pad([]byte(m.Captive))
+		b = append(b, OptCaptive, uint8((len(body)+2)/8)) //nolint:gosec // short
+		b = append(b, body...)
+	}
 	if len(m.Nonce) > 0 {
 		body := pad(m.Nonce)
 		b = append(b, OptNonce, uint8((len(body)+2)/8)) //nolint:gosec // short

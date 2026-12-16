@@ -50,6 +50,9 @@ func TestRouterAdvertisement(t *testing.T) {
 		RDNSSLifetime: 600,
 		DNSSL:         []string{"corp.example", "lab.example.org"},
 		DNSSLLifetime: 600,
+		PREF64:        netip.MustParsePrefix("64:ff9b::/96"),
+		PREF64Life:    1800,
+		Captive:       "https://portal.example/api",
 	}
 	got := roundTrip(t, m, ll1, AllNodes)
 	if !reflect.DeepEqual(got, m) {

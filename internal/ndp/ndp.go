@@ -311,6 +311,18 @@ func (m *Msg) options(b []byte) {
 				m.DNSSLLifetime = binary.BigEndian.Uint32(v[2:6])
 				m.DNSSL = append(m.DNSSL, domains(v[6:])...)
 			}
+		case OptPREF64:
+			if len(v) >= 14 {
+				x := binary.BigEndian.Uint16(v[0:2])
+				if bits, ok := plcBits[x&7]; ok {
+					var a [16]byte
+					copy(a[:12], v[2:14])
+					m.PREF64 = netip.PrefixFrom(netip.AddrFrom16(a), bits).Masked()
+					m.PREF64Life = uint32(x>>3) * 8
+				}
+			}
+		case OptCaptive:
+			m.Captive = strings.TrimRight(string(v), "\x00")
 		case OptNonce:
 			m.Nonce = append([]byte(nil), v...)
 		case OptRedirected:
@@ -324,6 +336,9 @@ func (m *Msg) options(b []byte) {
 		m.BadOptions = true
 	}
 }
+
+// plcBits maps the PREF64 prefix length code to a prefix length.
+var plcBits = map[uint16]int{0: 96, 1: 64, 2: 56, 3: 48, 4: 40, 5: 32}
 
 // domains reads DNS names in wire form until the zero padding.
 func domains(b []byte) []string {
