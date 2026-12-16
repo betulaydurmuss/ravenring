@@ -251,6 +251,29 @@ func TestMessageRules(t *testing.T) {
 	}
 }
 
+func TestChangesAndPoints(t *testing.T) {
+	a := New(Options{})
+	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))
+	m := goodRA()
+	m.Managed, m.RDNSS = true, nil
+	a.Feed(at(4), raFrom(gw, gwMAC, m))
+	r, _ := a.Router(gw)
+	got := map[string]string{}
+	for _, c := range r.Changes {
+		got[c.Field] = c.From + " -> " + c.To
+	}
+	if got["managed"] != "off -> on" || got["DNS"] != "2001:db8:10::53 -> none" || len(got) != 2 {
+		t.Fatal(got)
+	}
+	for i := range maxPoints + 10 {
+		a.Feed(at(10+float64(i)), raFrom(gw, gwMAC, goodRA()))
+	}
+	r, _ = a.Router(gw)
+	if len(r.Points) > maxPoints || len(r.Points) < maxPoints/2 {
+		t.Fatal(len(r.Points))
+	}
+}
+
 func na(target netip.Addr, from packet.MAC, override, router bool) packet.Packet {
 	m := ndp.Msg{Type: ndp.NA, Target: target, Override: override, Router: router, TLLA: from, HasTLLA: true}
 	return pkt(target, ndp.AllNodes, from, m)
