@@ -358,7 +358,7 @@ func (a *Auditor) worsen(r *Router, level string) {
 
 func (a *Auditor) ra(at time.Time, p packet.Packet, m ndp.Msg, mac packet.MAC) {
 	src := p.Src.WithZone("")
-	flooding := false
+	flooding := a.flood(at, src)
 	marks := []string{}
 	mark := func(code string) { marks = append(marks, code) }
 
@@ -407,6 +407,47 @@ func (a *Auditor) ra(at time.Time, p packet.Packet, m ndp.Msg, mac packet.MAC) {
 	}
 	a.contents(at, src, m, flooding, mark)
 	a.remember(at, rs, m, mac, impostor, marks)
+}
+
+// flood tracks the rate of advertisements and sources and reports whether
+// the link is in a flood now.
+func (a *Auditor) flood(at time.Time, src netip.Addr) bool {
+	a.raTimes = append(a.raTimes, at)
+	n := 0
+	for n < len(a.raTimes) && at.Sub(a.raTimes[n]) > floodWindow {
+		n++
+	}
+	a.raTimes = a.raTimes[n:]
+	a.srcTimes[src] = at
+	if len(a.srcTimes) > floodSources*4 || len(a.srcTimes)%32 == 0 {
+		for s, t := range a.srcTimes {
+			if at.Sub(t) > sourceWindow {
+				delete(a.srcTimes, s)
+			}
+		}
+	}
+	sources := 0
+	for _, t := range a.srcTimes {
+		if at.Sub(t) <= sourceWindow {
+			sources++
+		}
+	}
+	if len(a.raTimes) > floodRate || sources > floodSources {
+		if a.floodAt.IsZero() || at.Sub(a.floodAt) > floodQuiet {
+			a.floods++
+			a.floodN, a.floodSrc = 0, 0
+		}
+		a.floodN++
+		a.floodSrc = max(a.floodSrc, sources)
+		what := "flood"
+		if a.floods > 1 {
+			what = fmt.Sprintf("flood number %d", a.floods)
+		}
+		a.add(at, "ra-flood", KindLink, "link", "", "%d advertisements from up to %d sources within ten seconds in this %s.", a.floodN, a.floodSrc, what)
+		a.floodAt = at
+		return true
+	}
+	return !a.floodAt.IsZero() && at.Sub(a.floodAt) <= time.Second
 }
 
 // router returns the state for src, creating it within the limit.
