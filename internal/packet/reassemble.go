@@ -75,7 +75,8 @@ func (r *Reassembler) Add(at time.Time, p Packet) (Packet, bool) {
 			return Packet{}, false
 		}
 	}
-	w.pieces = append(w.pieces, piece{p.Frag.Offset, p.Payload, p.Frag.More})
+	// Readers reuse their buffers; keep a copy.
+	w.pieces = append(w.pieces, piece{p.Frag.Offset, append([]byte(nil), p.Payload...), p.Frag.More})
 	w.bytes += len(p.Payload)
 	w.cut = w.cut || p.Cut
 	if p.Frag.Offset == 0 {

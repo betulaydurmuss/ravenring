@@ -157,6 +157,9 @@ func TestReassembly(t *testing.T) {
 	var whole Packet
 	for i, n := range order {
 		p, ok := r.Add(t0, parts[n])
+		// The caller's buffer is reused for the next frame: pieces are kept
+		// as copies.
+		clear(parts[n].Payload)
 		if ok != (i == len(order)-1) {
 			t.Fatalf("piece %d: ok=%v", n, ok)
 		}
