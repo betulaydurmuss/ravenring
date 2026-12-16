@@ -307,6 +307,14 @@ func (a *Auditor) Feed(at time.Time, p packet.Packet) {
 	switch m.Type {
 	case ndp.RA:
 		a.ra(at, p, m, mac)
+	case ndp.RS:
+		a.rs(at, p, mac)
+	case ndp.NS:
+		a.ns(at, p, m, mac)
+	case ndp.NA:
+		a.na(at, p, m)
+	case ndp.Redirect:
+		a.redirect(at, p, m)
 	}
 }
 
@@ -820,6 +828,104 @@ func life(s uint32) string {
 }
 
 // ---- solicitations, advertisements, redirects ----
+
+func (a *Auditor) rs(at time.Time, p packet.Packet, mac packet.MAC) {
+	a.rsTimes = append(a.rsTimes, at)
+	n := 0
+	for n < len(a.rsTimes) && at.Sub(a.rsTimes[n]) > sourceWindow {
+		n++
+	}
+	a.rsTimes = a.rsTimes[n:]
+	if len(a.rsTimes) > rsStorm {
+		a.add(at, "rs-storm", KindLink, "link", "", "%d router solicitations within ten seconds.", len(a.rsTimes))
+	}
+	if p.Src.IsValid() && !p.Src.IsUnspecified() {
+		a.neighbor(at, p.Src, mac, false)
+	}
+}
+
+func (a *Auditor) ns(at time.Time, p packet.Packet, m ndp.Msg, mac packet.MAC) {
+	if p.Src.IsUnspecified() {
+		// Duplicate address detection: someone wants m.Target.
+		a.probes[m.Target] = probe{mac: p.SrcMAC, at: at}
+		if n := a.neighbor(at, m.Target, packet.MAC{}, false); n != nil {
+			n.DAD++
+		}
+		if len(a.probes) > a.opt.MaxNeighbors {
+			for t, pr := range a.probes {
+				if at.Sub(pr.at) > dadWindow {
+					delete(a.probes, t)
+				}
+			}
+		}
+		return
+	}
+	a.neighbor(at, p.Src, mac, false)
+}
+
+func (a *Auditor) na(at time.Time, p packet.Packet, m ndp.Msg) {
+	mac := p.SrcMAC
+	if m.HasTLLA {
+		mac = m.TLLA
+	}
+	t := m.Target
+	if pr, ok := a.probes[t]; ok && at.Sub(pr.at) <= dadWindow && mac != pr.mac && !mac.IsZero() {
+		delete(a.probes, t)
+		set := a.defended[mac]
+		if set == nil {
+			set = map[netip.Addr]bool{}
+			a.defended[mac] = set
+		}
+		set[t] = true
+		if len(set) >= dadDosTargets {
+			a.add(at, "dad-dos", KindMAC, mac.String(), "", "%s answered the duplicate address detection of %d addresses, most recently %s.", mac, len(set), t)
+		} else {
+			a.add(at, "dad-collision", KindAddress, t.String(), "", "%s tried to use %s, which %s answers for.", pr.mac, t, mac)
+		}
+		return
+	}
+	if old, ok := a.claims[t]; ok && old.mac != mac && !mac.IsZero() && at.Sub(old.at) <= claimWindow && m.Override {
+		owner, other := a.owners[t], mac
+		if owner == mac {
+			other = old.mac
+		}
+		a.add(at, "na-spoof", KindAddress, t.String(), "", "%s belonged to %s; %s claimed it with the override flag, and the two take turns.",
+			t, owner, other)
+	}
+	if !mac.IsZero() {
+		if _, ok := a.owners[t]; !ok && len(a.owners) < a.opt.MaxNeighbors {
+			a.owners[t] = mac
+		}
+		a.claims[t] = claim{mac: mac, at: at}
+		if len(a.claims) > a.opt.MaxNeighbors {
+			for x, c := range a.claims {
+				if at.Sub(c.at) > claimWindow {
+					delete(a.claims, x)
+				}
+			}
+		}
+	}
+	if m.Router && !a.routerMACs[mac] && !a.listedMAC(mac) {
+		a.add(at, "na-router", KindAddress, t.String(), "", "%s (%s) set the router flag but never advertised itself as a router.", t, mac)
+	}
+	a.neighbor(at, t, mac, m.Router)
+}
+
+func (a *Auditor) listedMAC(m packet.MAC) bool {
+	if a.pol == nil {
+		return false
+	}
+	_, ok := a.pol.RouterByMAC(m)
+	return ok
+}
+
+func (a *Auditor) redirect(at time.Time, p packet.Packet, m ndp.Msg) {
+	src := p.Src.WithZone("")
+	rs := a.routers[src]
+	if rs == nil || !rs.hasRA {
+		a.add(at, "redirect", KindAddress, src.String(), "", "%s sent a redirect for %s to %s but never advertised itself as a router.", src, m.Dest, m.Target)
+	}
+}
 
 // neighbor records that addr was seen with mac.
 func (a *Auditor) neighbor(at time.Time, addr netip.Addr, mac packet.MAC, router bool) *Neighbor {
