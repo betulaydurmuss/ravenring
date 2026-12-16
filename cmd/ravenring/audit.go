@@ -12,6 +12,7 @@ import (
 
 	"github.com/betulaydurmuss/ravenring/internal/audit"
 	"github.com/betulaydurmuss/ravenring/internal/capture"
+	"github.com/betulaydurmuss/ravenring/internal/demo"
 	"github.com/betulaydurmuss/ravenring/internal/policy"
 	"github.com/betulaydurmuss/ravenring/internal/report"
 )
@@ -22,6 +23,7 @@ func init() {
 	register(command{"router", "show everything one router advertised", routerCmd})
 	register(command{"neighbors", "list the addresses seen on the link", neighborsCmd})
 	register(command{"learn", "write a policy from a capture of a healthy link", learnCmd})
+	register(command{"policy", "check a policy file or print an example", policyCmd})
 }
 
 // loadPolicy reads the policy file named, or returns nil for none.
@@ -243,4 +245,26 @@ func learnCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	_, err = fmt.Fprintf(stdout, "wrote a policy with %d routers and %d prefixes to %s\n", len(p.Routers), len(p.Prefixes), *out)
 	return err
+}
+
+func policyCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("policy", stderr, "")
+	check := fs.String("check", "", "check a policy file and print it as ravenring reads it")
+	example := fs.Bool("example", false, "print the policy of the demo capture as an example")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch {
+	case *check != "":
+		p, err := loadPolicy(*check)
+		if err != nil {
+			return err
+		}
+		return policy.Format(stdout, p, fmt.Sprintf("%s: %d routers, %d prefixes, %d DNS servers, %d domains.", p.Source, len(p.Routers), len(p.Prefixes), len(p.DNS), len(p.Domains)))
+	case *example:
+		_, err := io.WriteString(stdout, demo.Policy)
+		return err
+	}
+	fs.Usage()
+	return errUsage
 }
