@@ -259,3 +259,58 @@ func (p *Policy) DNSAllowed(a netip.Addr) bool { return slices.Contains(p.DNS, a
 func (p *Policy) DomainAllowed(d string) bool {
 	return slices.Contains(p.Domains, strings.ToLower(strings.TrimSuffix(d, ".")))
 }
+
+// Format writes p in the form Load reads, with a comment on top.
+func Format(w io.Writer, p *Policy, comment string) error {
+	var b strings.Builder
+	for _, l := range strings.Split(strings.TrimSpace(comment), "\n") {
+		if l != "" {
+			fmt.Fprintf(&b, "# %s\n", l)
+		}
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
+	}
+	for _, r := range p.Routers {
+		fmt.Fprintf(&b, "router %s", r.Addr)
+		if r.HasMAC {
+			fmt.Fprintf(&b, " mac %s", r.MAC)
+		}
+		if r.Name != "" {
+			fmt.Fprintf(&b, " name %s", r.Name)
+		}
+		if r.MaxPref != ndp.PrefHigh {
+			fmt.Fprintf(&b, " pref %s", r.MaxPref)
+		}
+		b.WriteString("\n")
+	}
+	for _, x := range p.Prefixes {
+		fmt.Fprintf(&b, "prefix %s\n", x)
+	}
+	for _, a := range p.DNS {
+		fmt.Fprintf(&b, "dns %s\n", a)
+	}
+	for _, d := range p.Domains {
+		fmt.Fprintf(&b, "domain %s\n", d)
+	}
+	if p.MTU != 0 {
+		fmt.Fprintf(&b, "mtu %d\n", p.MTU)
+	}
+	if p.HopLimit != 0 {
+		fmt.Fprintf(&b, "hoplimit %d\n", p.HopLimit)
+	}
+	yn := func(v bool) string {
+		if v {
+			return "yes"
+		}
+		return "no"
+	}
+	if p.Managed != nil {
+		fmt.Fprintf(&b, "managed %s\n", yn(*p.Managed))
+	}
+	if p.Other != nil {
+		fmt.Fprintf(&b, "other %s\n", yn(*p.Other))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}

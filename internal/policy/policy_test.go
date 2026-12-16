@@ -2,6 +2,7 @@ package policy
 
 import (
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -64,6 +65,37 @@ func TestLoad(t *testing.T) {
 	}
 	if (Router{Addr: netip.MustParseAddr("fe80::9")}).Label() != "fe80::9" {
 		t.Fatal("label")
+	}
+}
+
+func TestFormatRoundTrip(t *testing.T) {
+	p, err := Load(strings.NewReader(sample), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := Format(&b, p, "learned from x.pcap\nreview before use"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(b.String(), "# learned from x.pcap\n# review before use\n\nrouter fe80::1 mac 00:00:5e:00:53:01 name core-gw\nrouter fe80::2 name backup pref low\n") {
+		t.Fatal(b.String())
+	}
+	q, err := Load(strings.NewReader(b.String()), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range q.Routers {
+		q.Routers[i].Line = p.Routers[i].Line
+	}
+	if !reflect.DeepEqual(p, q) {
+		t.Fatalf("\n%+v\n%+v", p, q)
+	}
+	// An empty policy writes nothing but the comment.
+	b.Reset()
+	empty, _ := Load(strings.NewReader(""), "e")
+	_ = Format(&b, empty, "")
+	if b.String() != "" {
+		t.Fatal(b.String())
 	}
 }
 
