@@ -420,3 +420,30 @@ func TestAddressKinds(t *testing.T) {
 		t.Fatal("low IID read as EUI-64")
 	}
 }
+
+func TestLimits(t *testing.T) {
+	a := New(Options{MaxFindings: 2, MaxNeighbors: 3, MaxPrefixes: 1})
+	for i := range 5 {
+		p := raFrom(netip.MustParseAddr(fmt.Sprintf("2001:db8::%d", i+1)), mac(byte(i)), goodRA())
+		p.HopLimit = 1
+		a.Feed(at(float64(i*20)), p)
+	}
+	m := goodRA()
+	m.Prefixes = append(m.Prefixes, ndp.Prefix{Prefix: netip.MustParsePrefix("2001:db8:99::/64"), Valid: 1})
+	a.Feed(at(200), raFrom(gw, gwMAC, m))
+	for i := range 5 {
+		a.Feed(at(300), na(netip.MustParseAddr(fmt.Sprintf("2001:db8:5::%d", i+1)), mac(byte(i)), false, false))
+	}
+	if len(a.Findings()) != 2 || len(a.Neighbors()) != 3 || len(a.Prefixes()) != 1 || a.Stats().Dropped == 0 {
+		t.Fatalf("%d findings, %d neighbors, %d prefixes, dropped %d", len(a.Findings()), len(a.Neighbors()), len(a.Prefixes()), a.Stats().Dropped)
+	}
+	if CheckFor("nope").Title != "nope" || CheckFor("ra-flood").Level != Bad {
+		t.Fatal("catalog")
+	}
+	// Not ICMPv6, or ICMPv6 that is not Neighbor Discovery.
+	a.Feed(at(400), packet.Packet{Src: gw, Dst: backup, Proto: 6})
+	a.Feed(at(400), packet.Packet{Src: gw, Dst: backup, Proto: packet.ICMPv6, Payload: []byte{128, 0, 0, 0}})
+	if s := a.Stats(); s.ICMPv6 != 12 || s.Packets != 13 {
+		t.Fatalf("%+v", s)
+	}
+}
