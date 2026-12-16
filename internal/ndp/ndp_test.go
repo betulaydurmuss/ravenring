@@ -1,8 +1,10 @@
 package ndp
 
 import (
+	"errors"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/betulaydurmuss/ravenring/internal/packet"
@@ -71,5 +73,40 @@ func TestOtherTypes(t *testing.T) {
 		if got := roundTrip(t, m, host, ll1); !reflect.DeepEqual(got, m) {
 			t.Fatalf("\n got %+v\nwant %+v", got, m)
 		}
+	}
+}
+
+func TestChecksumAndCut(t *testing.T) {
+	b := Marshal(Msg{Type: NS, Target: host}, host, ll1)
+	if m, _ := Parse(b, host, ll1, false); m.BadChecksum {
+		t.Fatal("good checksum refused")
+	}
+	// The same bytes claimed by another source fail.
+	if m, _ := Parse(b, ll1, ll1, false); !m.BadChecksum {
+		t.Fatal("wrong pseudo header accepted")
+	}
+	b[10] ^= 0xff
+	if m, _ := Parse(b, host, ll1, false); !m.BadChecksum {
+		t.Fatal("changed byte accepted")
+	}
+	// A cut message is not checked.
+	if m, _ := Parse(b, host, ll1, true); m.BadChecksum {
+		t.Fatal("cut message checked")
+	}
+}
+
+func TestShortAndNotND(t *testing.T) {
+	if _, err := Parse([]byte{128, 0, 0, 0, 0, 0, 0, 0}, ll1, host, false); !errors.Is(err, ErrNotND) {
+		t.Fatal(err)
+	}
+	if _, err := Parse([]byte{134, 0}, ll1, host, false); !errors.Is(err, ErrShort) {
+		t.Fatal(err)
+	}
+	if _, err := Parse(make([]byte, 12), ll1, host, false); !errors.Is(err, ErrNotND) {
+		t.Fatal(err)
+	}
+	b := Marshal(Msg{Type: RA}, ll1, host)
+	if _, err := Parse(b[:12], ll1, host, true); !errors.Is(err, ErrShort) || !strings.Contains(err.Error(), "RA needs 16") {
+		t.Fatal(err)
 	}
 }
