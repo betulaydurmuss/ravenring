@@ -194,7 +194,7 @@ func Routers(w io.Writer, rs []audit.Router, format string) error {
 		b.WriteString("| Router | Name | MAC | Status | RAs | Interval | Lifetime | Preference | Prefixes | Worst |\n|---|---|---|---|---|---|---|---|---|---|\n")
 		for _, r := range rs {
 			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %d | %s | %d s | %s | %s | %s |\n",
-				r.Addr, orDash(mdEscape(r.Name)), macs(r.MACs), r.Status, r.RAs, Dur(r.Interval.Median), r.RA.RouterLifetime, r.RA.Pref, mdEscape(prefixes(r.Prefixes)), orDash(r.Worst))
+				r.Addr, orDash(mdEscape(r.Name)), macs(r.MACs), r.Status, r.RAs, interval(r), r.RA.RouterLifetime, r.RA.Pref, mdEscape(prefixes(r.Prefixes)), orDash(r.Worst))
 		}
 		_, err := io.WriteString(w, b.String())
 		return err
@@ -204,7 +204,7 @@ func Routers(w io.Writer, rs []audit.Router, format string) error {
 	fmt.Fprintln(tw, "ROUTER\tNAME\tMAC\tSTATUS\tRAS\tINTERVAL\tLIFETIME\tPREF\tPREFIXES\tWORST")
 	for _, r := range rs {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%ds\t%s\t%s\t%s\n",
-			r.Addr, orDash(r.Name), macs(r.MACs), r.Status, r.RAs, Dur(r.Interval.Median), r.RA.RouterLifetime, r.RA.Pref, prefixes(r.Prefixes), orDash(r.Worst))
+			r.Addr, orDash(r.Name), macs(r.MACs), r.Status, r.RAs, interval(r), r.RA.RouterLifetime, r.RA.Pref, prefixes(r.Prefixes), orDash(r.Worst))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -288,6 +288,13 @@ func Router(w io.Writer, r audit.Router, fs []audit.Finding, format string) erro
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func interval(r audit.Router) string {
+	if r.Interval.Samples == 0 {
+		return "-"
+	}
+	return Dur(r.Interval.Median)
 }
 
 func mdOr(md bool, s string) string {
