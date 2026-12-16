@@ -91,7 +91,11 @@ func (cf captureFlags) open(args []string, stderr io.Writer) (*capture.Capture, 
 	if err != nil {
 		return nil, err
 	}
-	c, err := load(context.Background(), args, audit.Options{Policy: p}, os.Stdin)
+	names, err := expand(args)
+	if err != nil {
+		return nil, err
+	}
+	c, err := load(context.Background(), names, audit.Options{Policy: p}, os.Stdin)
 	if err != nil {
 		return nil, err
 	}
