@@ -21,6 +21,7 @@ func init() {
 	register(command{"routers", "list the routers that advertised", routersCmd})
 	register(command{"router", "show everything one router advertised", routerCmd})
 	register(command{"neighbors", "list the addresses seen on the link", neighborsCmd})
+	register(command{"learn", "write a policy from a capture of a healthy link", learnCmd})
 }
 
 // loadPolicy reads the policy file named, or returns nil for none.
@@ -202,4 +203,44 @@ func neighborsCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return report.Neighbors(stdout, c.Neighbors(), *format)
+}
+
+func learnCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("learn", stderr, "capture.pcap[ng]...")
+	out := fs.String("o", "", "write the policy to this file instead of standard output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		fs.Usage()
+		return errUsage
+	}
+	names, err := expand(fs.Args())
+	if err != nil {
+		return err
+	}
+	c, err := load(context.Background(), names, audit.Options{}, os.Stdin)
+	if err != nil {
+		return err
+	}
+	p, skipped := c.Learn()
+	for _, s := range skipped {
+		fmt.Fprintf(stderr, "ravenring: %s\n", s)
+	}
+	if len(p.Routers) == 0 {
+		return errors.New("no router to trust in this capture: nothing to learn")
+	}
+	comment := "Learned by ravenring from " + c.Info().Name + ".\nReview it before use: it trusts every router that behaved."
+	if *out == "" {
+		return policy.Format(stdout, p, comment)
+	}
+	var b strings.Builder
+	if err := policy.Format(&b, p, comment); err != nil {
+		return err
+	}
+	if err := os.WriteFile(*out, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "wrote a policy with %d routers and %d prefixes to %s\n", len(p.Routers), len(p.Prefixes), *out)
+	return err
 }
