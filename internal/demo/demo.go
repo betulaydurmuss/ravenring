@@ -205,7 +205,8 @@ func Frames() []Frame {
 		b := [16]byte{0: 0xfe, 1: 0x80}
 		binary.BigEndian.PutUint64(b[8:], g.rng.Uint64())
 		src := netip.AddrFrom16(b)
-		from := MAC(byte(g.rng.UintN(256)))
+		// Flood tools make up locally administered MAC addresses.
+		from := packet.MAC{0x02, byte(g.rng.UintN(256)), byte(g.rng.UintN(256)), byte(g.rng.UintN(256)), byte(g.rng.UintN(256)), byte(g.rng.UintN(256))}
 		pfx := netip.MustParsePrefix(fmt.Sprintf("2001:db8:f%03x:%x::/64", g.rng.UintN(4096), g.rng.UintN(65536)))
 		m := ndp.Msg{
 			Type: ndp.RA, CurHopLimit: 64, Pref: ndp.PrefHigh, RouterLifetime: 9000, SLLA: from, HasSLLA: true,
