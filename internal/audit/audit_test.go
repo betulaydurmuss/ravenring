@@ -178,6 +178,79 @@ func TestImpersonation(t *testing.T) {
 	}
 }
 
+func TestPreferenceAndDrift(t *testing.T) {
+	a := withPolicy(t)
+	m := goodRA()
+	m.Pref, m.MTU, m.Managed, m.CurHopLimit = ndp.PrefHigh, 1400, true, 32
+	a.Feed(at(0), raFrom(gw, gwMAC, m))
+	has(t, a, "high-pref", "fe80::1", "allows it medium")
+	has(t, a, "policy-drift", "fe80::1", "MTU 1400 instead of 1500, hop limit 32 instead of 64, managed flag on")
+}
+
+func TestNoPolicy(t *testing.T) {
+	a := New(Options{})
+	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))
+	a.Feed(at(1), raFrom(backup, bkMAC, goodRA()))
+	has(t, a, "new-router", "fe80::2", "began advertising after fe80::1")
+	a.Feed(at(2), raFrom(gw, evilMAC, goodRA()))
+	has(t, a, "router-spoof", "fe80::1", "before it came from 00:00:5e:00:53:01")
+	// The impostor's MAC is not learned: it is caught again.
+	kill := goodRA()
+	kill.RouterLifetime = 0
+	a.Feed(at(3), raFrom(gw, evilMAC, kill))
+	has(t, a, "router-kill", "fe80::1", "not 00:00:5e:00:53:01 as before")
+	if r, _ := a.Router(gw); r.Status != StatusSeen || len(r.MACs) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if ps := a.Prefixes(); ps[0].Status != StatusSeen {
+		t.Fatal(ps[0].Status)
+	}
+}
+
+func TestMessageRules(t *testing.T) {
+	a := New(Options{})
+	p := raFrom(gw, gwMAC, goodRA())
+	p.HopLimit = 64
+	a.Feed(at(0), p)
+	has(t, a, "hop-limit", "fe80::1", "hop limit 64")
+
+	g := netip.MustParseAddr("2001:db8:10::1")
+	a.Feed(at(1), raFrom(g, gwMAC, goodRA()))
+	has(t, a, "not-link-local", "2001:db8:10::1", "non-link-local")
+
+	frag := raFrom(gw, gwMAC, goodRA())
+	frag.Frag, frag.Fragments, frag.Ext = &packet.Frag{ID: 1}, 2, []uint8{packet.Fragment, packet.DestOpts}
+	a.Feed(at(2), frag)
+	has(t, a, "ra-guard-evasion", "fe80::1", "in 2 fragments, behind fragment, destination options")
+
+	mm := raFrom(gw, gwMAC, goodRA())
+	mm.SrcMAC = evilMAC
+	a.Feed(at(3), mm)
+	has(t, a, "mac-mismatch", "fe80::1", "from 00:00:5e:00:53:ee but names 00:00:5e:00:53:01")
+
+	bad := raFrom(gw, gwMAC, goodRA())
+	bad.Payload[20] ^= 1
+	a.Feed(at(4), bad)
+	has(t, a, "malformed", "fe80::1", "a bad checksum")
+	a.Feed(at(4.5), packet.Packet{Src: gw, Dst: ndp.AllNodes, HopLimit: 255, Proto: packet.ICMPv6, Payload: []byte{134, 0, 0, 0, 1}})
+	has(t, a, "malformed", "fe80::1", "too short")
+
+	m := goodRA()
+	m.MTU = 1000
+	m.Prefixes = []ndp.Prefix{{Prefix: pfx, Valid: 100, Preferred: 200}, {Prefix: netip.MustParsePrefix("2001:db8:20::/64"), Valid: 0}}
+	a.Feed(at(5), raFrom(gw, gwMAC, m))
+	has(t, a, "bad-mtu", "fe80::1", "MTU of 1000")
+	has(t, a, "bad-lifetimes", "2001:db8:10::/64", "preferred lifetime 3m20s above valid lifetime 1m40s")
+	has(t, a, "prefix-kill", "2001:db8:20::/64", "valid lifetime of zero")
+	if ps := a.Prefixes(); !ps[1].Killed {
+		t.Fatalf("%+v", ps)
+	}
+	st := a.Stats()
+	if st.Fragmented != 1 || st.BadChecksum != 1 {
+		t.Fatalf("%+v", st)
+	}
+}
+
 func na(target netip.Addr, from packet.MAC, override, router bool) packet.Packet {
 	m := ndp.Msg{Type: ndp.NA, Target: target, Override: override, Router: router, TLLA: from, HasTLLA: true}
 	return pkt(target, ndp.AllNodes, from, m)
