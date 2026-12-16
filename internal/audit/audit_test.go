@@ -289,6 +289,18 @@ func TestFlood(t *testing.T) {
 	}
 }
 
+func TestInconsistent(t *testing.T) {
+	a := withPolicy(t)
+	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))
+	m := goodRA()
+	m.Pref, m.MTU, m.Other = ndp.PrefLow, 1480, false
+	a.Feed(at(1), raFrom(backup, bkMAC, m))
+	f := has(t, a, "inconsistent", "fe80::1 and fe80::2", "fe80::2 and fe80::1 disagree: MTU 1480 against 1500, other flag off against on")
+	if f.Kind != KindLink {
+		t.Fatal(f.Kind)
+	}
+}
+
 func TestChangesAndPoints(t *testing.T) {
 	a := New(Options{})
 	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))

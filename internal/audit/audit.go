@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -406,6 +407,9 @@ func (a *Auditor) ra(at time.Time, p packet.Packet, m ndp.Msg, mac packet.MAC) {
 		}
 	}
 	a.contents(at, src, m, flooding, mark)
+	if rs.r.Status != StatusUnlisted && !impostor {
+		a.consistency(at, src, m)
+	}
 	a.remember(at, rs, m, mac, impostor, marks)
 }
 
@@ -648,6 +652,47 @@ func (a *Auditor) prefix(at time.Time, src netip.Addr, x ndp.Prefix) {
 	}
 	if !slices.Contains(p.Routers, src) && len(p.Routers) < maxMACs {
 		p.Routers = append(p.Routers, src)
+	}
+}
+
+// consistency compares an advertisement with the latest one of every
+// other router in good standing (RFC 4861 6.2.7).
+func (a *Auditor) consistency(at time.Time, src netip.Addr, m ndp.Msg) {
+	for addr, other := range a.routers {
+		if addr == src || !other.hasRA || other.r.Status == StatusUnlisted {
+			continue
+		}
+		o := other.r.RA
+		var diffs []string
+		cmp := func(name string, x, y uint32) {
+			if x != 0 && y != 0 && x != y {
+				diffs = append(diffs, fmt.Sprintf("%s %d against %d", name, x, y))
+			}
+		}
+		cmp("hop limit", uint32(m.CurHopLimit), uint32(o.CurHopLimit))
+		cmp("MTU", m.MTU, o.MTU)
+		cmp("reachable time", m.Reachable, o.Reachable)
+		cmp("retransmit timer", m.Retrans, o.Retrans)
+		if m.Managed != o.Managed {
+			diffs = append(diffs, fmt.Sprintf("managed flag %s against %s", onOff(m.Managed), onOff(o.Managed)))
+		}
+		if m.Other != o.Other {
+			diffs = append(diffs, fmt.Sprintf("other flag %s against %s", onOff(m.Other), onOff(o.Other)))
+		}
+		for _, x := range m.Prefixes {
+			for _, y := range o.Prefixes {
+				if x.Prefix == y.Prefix && x.Valid != 0 && y.Valid != 0 && (x.OnLink != y.OnLink || x.Auto != y.Auto) {
+					diffs = append(diffs, fmt.Sprintf("%s flags differ", x.Prefix))
+				}
+			}
+		}
+		if len(diffs) == 0 {
+			continue
+		}
+		pair := []string{src.String(), addr.String()}
+		sort.Strings(pair)
+		a.add(at, "inconsistent", KindLink, pair[0]+" and "+pair[1], src.String(),
+			"%s and %s disagree: %s.", src, addr, strings.Join(diffs, ", "))
 	}
 }
 
