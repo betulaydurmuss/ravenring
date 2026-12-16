@@ -244,7 +244,7 @@ func learnCmd(args []string, stdout, stderr io.Writer) error {
 	if err := os.WriteFile(*out, []byte(b.String()), 0o600); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "wrote a policy with %d routers and %d prefixes to %s\n", len(p.Routers), len(p.Prefixes), *out)
+	_, err = fmt.Fprintf(stdout, "wrote a policy with %s and %s to %s\n", count(len(p.Routers), "router"), count(len(p.Prefixes), "prefix"), *out)
 	return err
 }
 
@@ -261,7 +261,7 @@ func policyCmd(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return policy.Format(stdout, p, fmt.Sprintf("%s: %d routers, %d prefixes, %d DNS servers, %d domains.", p.Source, len(p.Routers), len(p.Prefixes), len(p.DNS), len(p.Domains)))
+		return policy.Format(stdout, p, fmt.Sprintf("%s: %s, %s, %s, %s.", p.Source, count(len(p.Routers), "router"), count(len(p.Prefixes), "prefix"), count(len(p.DNS), "DNS server"), count(len(p.Domains), "domain")))
 	case *example:
 		_, err := io.WriteString(stdout, demo.Policy)
 		return err
@@ -277,4 +277,15 @@ func checksCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return report.Checks(stdout, *format)
+}
+
+// count writes n with its noun, plural when n is not one.
+func count(n int, noun string) string {
+	switch {
+	case n == 1:
+		return "1 " + noun
+	case strings.HasSuffix(noun, "x"):
+		return fmt.Sprintf("%d %ses", n, noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
