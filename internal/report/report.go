@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -350,7 +351,11 @@ func raRows(m ndp.Msg) [][2]string {
 		rows = append(rows, [2]string{"captive portal", m.Captive})
 	}
 	if len(m.Unknown) > 0 {
-		rows = append(rows, [2]string{"unknown options", fmt.Sprint(m.Unknown)})
+		types := make([]string, len(m.Unknown))
+		for i, t := range m.Unknown {
+			types[i] = strconv.Itoa(int(t))
+		}
+		rows = append(rows, [2]string{"unknown options", "type " + strings.Join(types, ", ")})
 	}
 	return rows
 }
