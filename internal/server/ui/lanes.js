@@ -47,7 +47,7 @@ export function lanes({ routers, start, end, levelOf, bands = [], width = 1080, 
     const x0 = x(b.from);
     const x1 = Math.max(x(b.to), x0 + 3);
     svg.append(s('rect', { x: x0, y: top, width: x1 - x0, height: routers.length * laneH, class: 'band' }));
-    svg.append(s('text', { x: x0 + 4, y: top + routers.length * laneH - 6, class: 'band-label' }, b.label));
+    svg.append(s('text', { x: x0 + 4, y: top + 12, class: 'band-label' }, b.label));
   }
 
   const step = niceStep(t1 - t0);
