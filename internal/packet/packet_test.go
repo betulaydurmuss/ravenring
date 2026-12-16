@@ -116,3 +116,23 @@ func decodeAll(t *testing.T, frames [][]byte) []Packet {
 	}
 	return out
 }
+
+func TestMAC(t *testing.T) {
+	m, err := ParseMAC("00-00-5E-00-53-01")
+	if err != nil || m != macA || m.String() != "00:00:5e:00:53:01" || m.IsZero() {
+		t.Fatal(m, err)
+	}
+	for _, bad := range []string{"", "00:00:5e:00:53", "00:00:5e:00:53:zz", "000:0:5e:00:53:01"} {
+		if _, err := ParseMAC(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	var back MAC
+	text, _ := m.MarshalText()
+	if err := back.UnmarshalText(text); err != nil || back != m {
+		t.Fatal(back, err)
+	}
+	if back.UnmarshalText([]byte("x")) == nil {
+		t.Fatal("bad text accepted")
+	}
+}
