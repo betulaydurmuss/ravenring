@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -101,6 +102,26 @@ func TestSkips(t *testing.T) {
 		if _, err := Decode(c.link, c.b); !errors.Is(err, c.want) {
 			t.Fatalf("%d: %v", i, err)
 		}
+	}
+}
+
+func TestExtensionChain(t *testing.T) {
+	f := icmpFrame()
+	f.Ext = []ExtHeader{{HopByHop, 8}, {DestOpts, 24}}
+	p, err := Decode(pcap.LinkEthernet, Build(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Ext, []uint8{HopByHop, DestOpts}) || p.Proto != ICMPv6 || p.Payload[0] != 134 {
+		t.Fatalf("%+v", p)
+	}
+	if got := ExtNames(p.Ext); !slices.Equal(got, []string{"hop-by-hop", "destination options"}) {
+		t.Fatal(got)
+	}
+	// A header that claims more than the frame holds.
+	b := Build(f)
+	if _, err := Decode(pcap.LinkEthernet, b[:14+40+12]); !errors.Is(err, ErrShort) {
+		t.Fatal(err)
 	}
 }
 
