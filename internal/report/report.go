@@ -362,10 +362,80 @@ func ms(v uint32) string {
 	return fmt.Sprintf("%d ms", v)
 }
 
+// Neighbors writes one line per neighbor.
+func Neighbors(w io.Writer, ns []audit.Neighbor, format string) error {
+	if err := checkFormat(format); err != nil {
+		return err
+	}
+	switch format {
+	case JSON:
+		return writeJSON(w, ns)
+	case Markdown:
+		var b strings.Builder
+		b.WriteString("| Address | Scope | Interface ID | MAC | Messages | DAD | Router |\n|---|---|---|---|---|---|---|\n")
+		for _, n := range ns {
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %d | %d | %s |\n", n.Addr, n.Scope, n.IID, seenMACs(n.MACs), n.Messages, n.DAD, yes(n.IsRouter))
+		}
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	var b strings.Builder
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ADDRESS\tSCOPE\tIID\tMAC\tMESSAGES\tDAD\tROUTER")
+	for _, n := range ns {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%s\n", n.Addr, n.Scope, n.IID, seenMACs(n.MACs), n.Messages, n.DAD, yes(n.IsRouter))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func yes(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "-"
+}
+
+// Checks writes the catalog of findings.
+func Checks(w io.Writer, format string) error {
+	if err := checkFormat(format); err != nil {
+		return err
+	}
+	switch format {
+	case JSON:
+		return writeJSON(w, audit.Checks)
+	case Markdown:
+		var b strings.Builder
+		b.WriteString("| Code | Level | Finding | What it means |\n|---|---|---|---|\n")
+		for _, c := range audit.Checks {
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", c.Code, c.Level, mdEscape(c.Title), mdEscape(c.Why))
+		}
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	var b strings.Builder
+	for _, c := range audit.Checks {
+		fmt.Fprintf(&b, "%-17s %-4s  %s\n", c.Code, c.Level, c.Title)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 func macs(ms []packet.MAC) string {
 	s := make([]string, len(ms))
 	for i, m := range ms {
 		s[i] = m.String()
+	}
+	return orDash(strings.Join(s, ", "))
+}
+
+func seenMACs(ms []audit.MACSeen) string {
+	s := make([]string, len(ms))
+	for i, m := range ms {
+		s[i] = m.MAC.String()
 	}
 	return orDash(strings.Join(s, ", "))
 }

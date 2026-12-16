@@ -156,6 +156,23 @@ func TestRouter(t *testing.T) {
 	}
 }
 
+func TestNeighborsAndChecks(t *testing.T) {
+	ns := demoCapture(t).Neighbors()
+	for _, f := range []string{Table, Markdown, JSON} {
+		var b strings.Builder
+		if err := Neighbors(&b, ns, f); err != nil || !strings.Contains(b.String(), "2001:db8:10::1") {
+			t.Fatal(f, err)
+		}
+		b.Reset()
+		if err := Checks(&b, f); err != nil || !strings.Contains(b.String(), "ra-guard-evasion") {
+			t.Fatal(f, err)
+		}
+	}
+	if Neighbors(&strings.Builder{}, ns, "csv") == nil || Checks(&strings.Builder{}, "csv") == nil {
+		t.Fatal("bad format accepted")
+	}
+}
+
 func TestHelpers(t *testing.T) {
 	cases := map[time.Duration]string{0: "0s", 250 * time.Millisecond: "250ms", 4200 * time.Millisecond: "4.2s", 125 * time.Second: "2m05s", 3 * time.Hour: "3h00m", 72 * time.Hour: "3d"}
 	for d, want := range cases {
