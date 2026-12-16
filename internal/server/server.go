@@ -21,6 +21,7 @@ import (
 	"github.com/betulaydurmuss/ravenring/internal/audit"
 	"github.com/betulaydurmuss/ravenring/internal/capture"
 	"github.com/betulaydurmuss/ravenring/internal/packet"
+	"github.com/betulaydurmuss/ravenring/internal/report"
 )
 
 // Meta describes the running instance to the panel.
@@ -78,6 +79,7 @@ func New(opt Options) *Server {
 	s.mux.Handle("GET /api/captures/{id}/routers/{addr}", s.guard(s.router))
 	s.mux.Handle("GET /api/captures/{id}/neighbors", s.guard(s.neighbors))
 	s.mux.Handle("GET /api/captures/{id}/neighbors/{addr}", s.guard(s.neighbor))
+	s.mux.Handle("GET /api/captures/{id}/report", s.guard(s.report))
 	s.mux.Handle("GET /api/stream", s.guard(s.stream))
 	s.mux.Handle("GET /", uiHandler())
 	return s
@@ -209,6 +211,36 @@ func (s *Server) neighbor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	format := r.URL.Query().Get("format")
+	ext, ctype := "md", "text/markdown; charset=utf-8"
+	switch format {
+	case report.JSON:
+		ext, ctype = "json", "application/json"
+	case report.Table:
+		ext, ctype = "txt", "text/plain; charset=utf-8"
+	case report.Markdown, "":
+		format = report.Markdown
+	default:
+		writeError(w, http.StatusBadRequest, "format: want markdown, json or table")
+		return
+	}
+	var buf bytes.Buffer
+	v := c.View()
+	if err := report.Audit(&buf, v, report.Options{Format: format}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := strings.TrimSuffix(safeName(v.Info.Name), path.Ext(v.Info.Name))
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="ravenring-%s.%s"`, name, ext))
+	_, _ = w.Write(buf.Bytes())
 }
 
 // safeName keeps a file name to letters, digits, dot, dash and underscore.
