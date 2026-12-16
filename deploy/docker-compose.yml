@@ -1,0 +1,19 @@
+# Serves the capture files in ./captures read-only, checked against
+# ./captures/link.policy. The container listens on all of its own
+# interfaces, but the panel is published on the host's loopback only.
+services:
+  ravenring:
+    build:
+      context: ..
+    image: ravenring:local
+    command: ["serve", "-addr", "0.0.0.0:8762", "-listen-any", "-max-upload", "0", "-policy", "/captures/link.policy", "/captures/*.pcap*"]
+    environment:
+      RAVENRING_TOKEN: ${RAVENRING_TOKEN:-change-me}
+    volumes:
+      - ./captures:/captures:ro
+    ports:
+      - "127.0.0.1:8762:8762"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
