@@ -66,3 +66,37 @@ func TestLoad(t *testing.T) {
 		t.Fatal("label")
 	}
 }
+
+func TestLoadErrors(t *testing.T) {
+	cases := map[string]string{
+		"router":                               "needs an address",
+		"router 10.0.0.1":                      "not an IPv6 address",
+		"router 2001:db8::1":                   "link-local",
+		"router fe80::1\nrouter fe80::1":       "listed twice",
+		"router fe80::1 mac":                   "needs a value",
+		"router fe80::1 mac zz":                "bad MAC",
+		"router fe80::1 pref urgent":           "not high, medium or low",
+		"router fe80::1 pref reserved":         "not high, medium or low",
+		"router fe80::1 color red":             "unknown setting",
+		"prefix 2001:db8::1/64":                "host bits",
+		"prefix 10.0.0.0/8":                    "not an IPv6 prefix",
+		"prefix 2001:db8::/64 2001:db8:1::/64": "one value",
+		"dns 10.0.0.53":                        "not an IPv6 address",
+		"mtu 900":                              "at least 1280",
+		"hoplimit 0":                           "1 to 255",
+		"hoplimit 300":                         "1 to 255",
+		"managed maybe":                        "yes or no",
+		"gateway fe80::1":                      "unknown statement",
+		"domain":                               "one value",
+	}
+	for text, want := range cases {
+		_, err := Load(strings.NewReader(text), "p")
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "p:") {
+			t.Fatalf("%q: %v", text, err)
+		}
+	}
+	_, err := Load(strings.NewReader("prefix 2001:db8::/64\n\nmtu x"), "file")
+	if err == nil || !strings.HasPrefix(err.Error(), "file:3:") {
+		t.Fatal(err)
+	}
+}
