@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ravenring</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#/link" aria-label="ravenring overview">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle class="fill" cx="12" cy="3.5" r="2.2"/></svg>
+      <span>ravenring</span>
+    </a>
+    <nav class="tabs" aria-label="Pages">
+      <a href="#/link" data-page="link">Link</a>
+      <a href="#/routers" data-page="routers">Routers</a>
+      <a href="#/prefixes" data-page="prefixes">Prefixes</a>
+      <a href="#/neighbors" data-page="neighbors">Neighbors</a>
+      <a href="#/findings" data-page="findings">Findings</a>
+      <a href="#/policy" data-page="policy">Policy</a>
+      <a href="#/captures" data-page="captures">Captures</a>
+      <a href="#/about" data-page="about">About</a>
+    </nav>
+    <div class="pick">
+      <span id="conn" class="conn" title="connecting"></span>
+      <select id="capture-pick" aria-label="Capture"></select>
+    </div>
+  </div>
+</header>
+<main id="page" tabindex="-1"></main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+</body>
+</html>
