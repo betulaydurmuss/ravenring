@@ -1,0 +1,188 @@
+package audit
+
+import (
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/betulaydurmuss/ravenring/internal/ndp"
+	"github.com/betulaydurmuss/ravenring/internal/packet"
+	"github.com/betulaydurmuss/ravenring/internal/policy"
+)
+
+var (
+	t0      = time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	gw      = netip.MustParseAddr("fe80::1")
+	backup  = netip.MustParseAddr("fe80::2")
+	evil    = netip.MustParseAddr("fe80::bad")
+	gwMAC   = mac(1)
+	bkMAC   = mac(2)
+	evilMAC = mac(0xee)
+	pfx     = netip.MustParsePrefix("2001:db8:10::/64")
+	dns     = netip.MustParseAddr("2001:db8:10::53")
+)
+
+func mac(n byte) packet.MAC { return packet.MAC{0x00, 0x00, 0x5e, 0x00, 0x53, n} }
+
+func at(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+
+// goodRA is what the link's router sends.
+func goodRA() ndp.Msg {
+	return ndp.Msg{
+		Type: ndp.RA, CurHopLimit: 64, Other: true, RouterLifetime: 1800, SLLA: gwMAC, HasSLLA: true, MTU: 1500,
+		Prefixes: []ndp.Prefix{{Prefix: pfx, OnLink: true, Auto: true, Valid: 86400, Preferred: 14400}},
+		RDNSS:    []netip.Addr{dns}, RDNSSLifetime: 600,
+	}
+}
+
+func pkt(src, dst netip.Addr, from packet.MAC, m ndp.Msg) packet.Packet {
+	return packet.Packet{SrcMAC: from, HasMAC: true, Src: src, Dst: dst, HopLimit: 255, Proto: packet.ICMPv6, Payload: ndp.Marshal(m, src, dst)}
+}
+
+func raFrom(src netip.Addr, from packet.MAC, m ndp.Msg) packet.Packet {
+	m.SLLA, m.HasSLLA = from, true
+	return pkt(src, ndp.AllNodes, from, m)
+}
+
+const officePolicy = `
+router fe80::1 mac 00:00:5e:00:53:01 name core-gw pref medium
+router fe80::2 mac 00:00:5e:00:53:02 name backup pref low
+prefix 2001:db8:10::/64
+dns 2001:db8:10::53
+domain corp.example
+mtu 1500
+hoplimit 64
+managed no
+other yes
+`
+
+func withPolicy(t *testing.T) *Auditor {
+	t.Helper()
+	p, err := policy.Load(strings.NewReader(officePolicy), "office.policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(Options{Policy: p})
+}
+
+func codes(a *Auditor) map[string]Finding {
+	out := map[string]Finding{}
+	for _, f := range a.Findings() {
+		out[f.Code+" "+f.Subject] = f
+	}
+	return out
+}
+
+func has(t *testing.T, a *Auditor, code, subject, text string) Finding {
+	t.Helper()
+	f, ok := codes(a)[code+" "+subject]
+	if !ok {
+		t.Fatalf("no %s for %s in %v", code, subject, keys(a))
+	}
+	if !strings.Contains(f.Text, text) {
+		t.Fatalf("%s: %q lacks %q", code, f.Text, text)
+	}
+	return f
+}
+
+func keys(a *Auditor) []string {
+	var k []string
+	for c := range codes(a) {
+		k = append(k, c)
+	}
+	return k
+}
+
+func TestCleanLink(t *testing.T) {
+	a := withPolicy(t)
+	for i := range 5 {
+		a.Feed(at(float64(i*4)), raFrom(gw, gwMAC, goodRA()))
+	}
+	m := goodRA()
+	m.Pref, m.RouterLifetime = ndp.PrefLow, 600
+	a.Feed(at(1), raFrom(backup, bkMAC, m))
+	if fs := a.Findings(); len(fs) != 0 {
+		t.Fatalf("%+v", fs)
+	}
+	rs := a.Routers()
+	if len(rs) != 2 || rs[0].Addr != gw || rs[0].Status != StatusAllowed || rs[0].Name != "core-gw" || rs[0].RAs != 5 {
+		t.Fatalf("%+v", rs)
+	}
+	if iv := rs[0].Interval; iv.Min != 4*time.Second || iv.Max != 4*time.Second || iv.Samples != 4 {
+		t.Fatalf("%+v", iv)
+	}
+	if len(rs[0].MACs) != 1 || rs[0].MACs[0] != gwMAC || len(rs[0].Points) != 5 || rs[0].Points[0].Mark != "" {
+		t.Fatalf("%+v", rs[0])
+	}
+	ps := a.Prefixes()
+	if len(ps) != 1 || ps[0].Prefix != pfx || ps[0].Status != StatusAllowed || ps[0].Count != 6 || len(ps[0].Routers) != 2 {
+		t.Fatalf("%+v", ps)
+	}
+	s := a.Summarize()
+	if s.Verdict != VerdictClean || s.Routers != 2 || s.Allowed != 2 || s.Policy != "office.policy" {
+		t.Fatalf("%+v", s)
+	}
+	st := a.Stats()
+	if st.ND != 6 || st.ByType["RA"] != 6 || st.Duration() != 16*time.Second {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestRogueRouter(t *testing.T) {
+	a := withPolicy(t)
+	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))
+	m := goodRA()
+	m.Pref = ndp.PrefHigh
+	m.Prefixes = []ndp.Prefix{{Prefix: netip.MustParsePrefix("2001:db8:bad::/64"), OnLink: true, Auto: true, Valid: 3600, Preferred: 3600}}
+	m.RDNSS = []netip.Addr{netip.MustParseAddr("2001:db8:bad::53")}
+	m.DNSSL = []string{"evil.example"}
+	a.Feed(at(2), raFrom(evil, evilMAC, m))
+	has(t, a, "rogue-router", "fe80::bad", "the policy does not list it")
+	has(t, a, "rogue-prefix", "2001:db8:bad::/64", "fe80::bad announced")
+	has(t, a, "rogue-dns", "2001:db8:bad::53", "DNS server")
+	has(t, a, "rogue-dns", "evil.example", "search domain")
+	r, _ := a.Router(evil)
+	if r.Status != StatusUnlisted || r.Worst != Bad || r.Findings != 4 || r.Points[0].Mark == "" {
+		t.Fatalf("%+v", r)
+	}
+	if s := a.Summarize(); s.Verdict != VerdictAttack || s.Unlisted != 1 || s.Codes[0].Level != Bad {
+		t.Fatalf("%+v", s)
+	}
+	// Using the gateway's MAC under another address is named.
+	a.Feed(at(3), raFrom(netip.MustParseAddr("fe80::99"), gwMAC, goodRA()))
+	has(t, a, "rogue-router", "fe80::99", "MAC address of core-gw")
+}
+
+func TestImpersonation(t *testing.T) {
+	a := withPolicy(t)
+	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))
+	a.Feed(at(1), raFrom(gw, evilMAC, goodRA()))
+	has(t, a, "router-spoof", "fe80::1", "not 00:00:5e:00:53:01")
+	kill := goodRA()
+	kill.RouterLifetime = 0
+	a.Feed(at(2), raFrom(gw, evilMAC, kill))
+	has(t, a, "router-kill", "fe80::1", "set its router lifetime to zero")
+	r, _ := a.Router(gw)
+	// The record keeps the real router's state.
+	if r.RAs != 1 || r.Spoofed != 2 || len(r.Impostors) != 1 || r.RA.RouterLifetime != 1800 || len(r.Points) != 3 || r.Points[2].Mark != "router-kill" {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok := codes(a)["router-leaving fe80::1"]; ok {
+		t.Fatal("an impostor's lifetime zero read as the router leaving")
+	}
+	// The router really leaving is only info.
+	a.Feed(at(3), raFrom(gw, gwMAC, kill))
+	if f := has(t, a, "router-leaving", "fe80::1", "zero"); f.Level != Info {
+		t.Fatal(f.Level)
+	}
+}
+
+func na(target netip.Addr, from packet.MAC, override, router bool) packet.Packet {
+	m := ndp.Msg{Type: ndp.NA, Target: target, Override: override, Router: router, TLLA: from, HasTLLA: true}
+	return pkt(target, ndp.AllNodes, from, m)
+}
+
+func dadProbe(target netip.Addr, from packet.MAC) packet.Packet {
+	return pkt(netip.IPv6Unspecified(), ndp.SolicitedNode(target), from, ndp.Msg{Type: ndp.NS, Target: target})
+}
