@@ -80,6 +80,7 @@ func New(opt Options) *Server {
 	s.mux.Handle("GET /api/captures/{id}/routers/{addr}", s.guard(s.router))
 	s.mux.Handle("GET /api/captures/{id}/neighbors", s.guard(s.neighbors))
 	s.mux.Handle("GET /api/captures/{id}/neighbors/{addr}", s.guard(s.neighbor))
+	s.mux.Handle("GET /api/captures/{id}/learn", s.guard(s.learn))
 	s.mux.Handle("GET /api/captures/{id}/report", s.guard(s.report))
 	s.mux.Handle("GET /api/policy", s.guard(s.policy))
 	s.mux.Handle("POST /api/policy/check", s.guard(s.checkPolicy))
@@ -217,6 +218,26 @@ func (s *Server) neighbor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, d)
+}
+
+// Draft is a policy learned from a capture.
+type Draft struct {
+	Text    string   `json:"text"`
+	Skipped []string `json:"skipped"`
+}
+
+func (s *Server) learn(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	p, skipped := c.Learn()
+	var b strings.Builder
+	_ = policy.Format(&b, p, "Learned by ravenring from "+c.Info().Name+".\nReview it before use.")
+	if skipped == nil {
+		skipped = []string{}
+	}
+	writeJSON(w, http.StatusOK, Draft{Text: b.String(), Skipped: skipped})
 }
 
 // PolicyView is the policy in force, structured and as text.
