@@ -278,9 +278,18 @@ func (a *Auditor) Learn() (*policy.Policy, []string) {
 	return p, skipped
 }
 
-// maxPref is the highest preference on a timeline, but at least medium.
+// maxPref is the highest preference a router used in its own clean
+// advertisements; medium when there were none.
 func maxPref(pts []Point) ndp.Pref {
-	best := ndp.PrefMedium
+	best, any := ndp.PrefLow, false
+	for _, pt := range pts {
+		if pt.Mark == "" && pt.Pref != ndp.PrefReserved {
+			any = true
+		}
+	}
+	if !any {
+		return ndp.PrefMedium
+	}
 	for _, pt := range pts {
 		if pt.Mark == "" && pt.Pref != ndp.PrefReserved && pt.Pref > best {
 			best = pt.Pref
