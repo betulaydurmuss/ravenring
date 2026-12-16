@@ -332,3 +332,91 @@ func na(target netip.Addr, from packet.MAC, override, router bool) packet.Packet
 func dadProbe(target netip.Addr, from packet.MAC) packet.Packet {
 	return pkt(netip.IPv6Unspecified(), ndp.SolicitedNode(target), from, ndp.Msg{Type: ndp.NS, Target: target})
 }
+
+func TestNeighbors(t *testing.T) {
+	a := New(Options{})
+	h := netip.MustParseAddr("2001:db8:10::200:5eff:fe00:5310")
+	hMAC := mac(0x10)
+	a.Feed(at(0), pkt(h, ndp.SolicitedNode(gw), hMAC, ndp.Msg{Type: ndp.NS, Target: gw, SLLA: hMAC, HasSLLA: true}))
+	a.Feed(at(0.1), na(h, hMAC, true, false))
+	// Another MAC takes the address over.
+	a.Feed(at(10), na(h, evilMAC, true, false))
+	has(t, a, "na-spoof", h.String(), "belonged to 00:00:5e:00:53:10; 00:00:5e:00:53:ee claimed it")
+	// The owner taking it back still names the newcomer.
+	a.Feed(at(10.5), na(h, hMAC, true, false))
+	has(t, a, "na-spoof", h.String(), "belonged to 00:00:5e:00:53:10; 00:00:5e:00:53:ee claimed it")
+	n, ok := a.Neighbor(h)
+	if !ok || n.Scope != "global" || n.IID != "eui-64" || len(n.MACs) != 2 || n.MACs[0].Count != 3 {
+		t.Fatalf("%+v", n)
+	}
+	if owners := a.MACOwner(evilMAC); len(owners) != 1 || owners[0] != h {
+		t.Fatal(owners)
+	}
+
+	// The router flag from a host that never advertised.
+	a.Feed(at(11), na(netip.MustParseAddr("fe80::77"), mac(0x77), false, true))
+	has(t, a, "na-router", "fe80::77", "never advertised")
+	// From a router it is fine.
+	a.Feed(at(12), raFrom(gw, gwMAC, goodRA()))
+	a.Feed(at(13), na(gw, gwMAC, false, true))
+	if _, ok := codes(a)["na-router fe80::1"]; ok {
+		t.Fatal("router flagged")
+	}
+
+	// Duplicate address detection answered once is a collision; the same
+	// MAC answering three probes is a denial of service.
+	for i := range 3 {
+		target := netip.MustParseAddr(fmt.Sprintf("2001:db8:10::%x", 0x100+i))
+		a.Feed(at(20+float64(i)), dadProbe(target, mac(byte(0x20+i))))
+		a.Feed(at(20.2+float64(i)), na(target, evilMAC, true, false))
+	}
+	has(t, a, "dad-collision", "2001:db8:10::100", "00:00:5e:00:53:20 tried to use")
+	has(t, a, "dad-dos", evilMAC.String(), "3 addresses")
+	if n, _ := a.Neighbor(netip.MustParseAddr("2001:db8:10::100")); n.DAD != 1 || n.IID != "low" {
+		t.Fatalf("%+v", n)
+	}
+	// An answer long after the probe is not a defence.
+	late := netip.MustParseAddr("2001:db8:10::300")
+	a.Feed(at(30), dadProbe(late, mac(0x30)))
+	a.Feed(at(40), na(late, mac(0x31), true, false))
+	if _, ok := codes(a)["dad-collision "+late.String()]; ok {
+		t.Fatal("late answer counted")
+	}
+
+	// Redirects from routers pass, from anyone else they are flagged.
+	red := ndp.Msg{Type: ndp.Redirect, Target: backup, Dest: netip.MustParseAddr("2001:db8:99::1")}
+	a.Feed(at(50), pkt(gw, h, gwMAC, red))
+	a.Feed(at(51), pkt(evil, h, evilMAC, red))
+	if _, ok := codes(a)["redirect fe80::1"]; ok {
+		t.Fatal("router redirect flagged")
+	}
+	has(t, a, "redirect", "fe80::bad", "never advertised")
+
+	// Many solicitations.
+	for i := range 60 {
+		src := netip.MustParseAddr(fmt.Sprintf("fe80::c:%x", i+1))
+		a.Feed(at(60+float64(i)*0.1), pkt(src, ndp.AllRouters, mac(byte(i)), ndp.Msg{Type: ndp.RS, SLLA: mac(byte(i)), HasSLLA: true}))
+	}
+	has(t, a, "rs-storm", "link", "router solicitations within ten seconds")
+}
+
+func TestAddressKinds(t *testing.T) {
+	cases := map[string][2]string{
+		"fe80::200:5eff:fe00:5301": {"link-local", "eui-64"},
+		"fd00::1":                  {"unique-local", "low"},
+		"2001:db8::a1b2:c3d4:e5f6": {"global", "random"},
+	}
+	for s, want := range cases {
+		a := netip.MustParseAddr(s)
+		if Scope(a) != want[0] || IID(a) != want[1] {
+			t.Fatal(s, Scope(a), IID(a))
+		}
+	}
+	m, ok := EUI64MAC(netip.MustParseAddr("fe80::200:5eff:fe00:5301"))
+	if !ok || m != gwMAC {
+		t.Fatal(m)
+	}
+	if _, ok := EUI64MAC(netip.MustParseAddr("fe80::1")); ok {
+		t.Fatal("low IID read as EUI-64")
+	}
+}
