@@ -253,3 +253,37 @@ func (p *Packet) chain(next uint8, b []byte) error {
 		}
 	}
 }
+
+// ExtNames names the extension headers for people.
+func ExtNames(ext []uint8) []string {
+	out := make([]string, len(ext))
+	for i, e := range ext {
+		out[i] = ExtName(e)
+	}
+	return out
+}
+
+// ExtName names one extension header or protocol.
+func ExtName(e uint8) string {
+	switch e {
+	case HopByHop:
+		return "hop-by-hop"
+	case Routing:
+		return "routing"
+	case Fragment:
+		return "fragment"
+	case ESP:
+		return "esp"
+	case AH:
+		return "ah"
+	case DestOpts:
+		return "destination options"
+	case Mobility:
+		return "mobility"
+	case ICMPv6:
+		return "icmpv6"
+	case NoNext:
+		return "no next header"
+	}
+	return fmt.Sprintf("protocol %d", e)
+}
