@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -248,6 +249,43 @@ func TestMessageRules(t *testing.T) {
 	st := a.Stats()
 	if st.Fragmented != 1 || st.BadChecksum != 1 {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestFlood(t *testing.T) {
+	a := withPolicy(t)
+	a.Feed(at(0), raFrom(gw, gwMAC, goodRA()))
+	for i := range 300 {
+		src := netip.MustParseAddr(fmt.Sprintf("fe80::f:%x", i+1))
+		m := goodRA()
+		m.Prefixes = []ndp.Prefix{{Prefix: netip.MustParsePrefix(fmt.Sprintf("2001:db8:f%03x::/64", i)), OnLink: true, Auto: true, Valid: 3600, Preferred: 3600}}
+		a.Feed(at(1+float64(i)*0.005), raFrom(src, mac(byte(i)), m))
+	}
+	f := has(t, a, "ra-flood", "link", "advertisements from up to")
+	if f.Count < 250 {
+		t.Fatal(f.Count)
+	}
+	// The flood is one finding, not hundreds; even the sources seen just
+	// before it was recognised are folded into it.
+	n := 0
+	for _, x := range a.Findings() {
+		if x.Code == "rogue-router" || x.Code == "rogue-prefix" {
+			n++
+		}
+	}
+	if n != 0 {
+		t.Fatalf("%d rogue findings", n)
+	}
+	// Flood sources are counted, not kept.
+	if s := a.Stats(); s.FloodRAs < 250 || len(a.Routers()) != 1 || len(a.Prefixes()) != 1 {
+		t.Fatalf("flood %d, routers %d", s.FloodRAs, len(a.Routers()))
+	}
+	// After a quiet spell a new burst is a new episode with fresh text.
+	for i := range 30 {
+		a.Feed(at(60+float64(i)*0.01), raFrom(gw, gwMAC, goodRA()))
+	}
+	if g := has(t, a, "ra-flood", "link", "in this flood number 2"); g.Count != f.Count+10 {
+		t.Fatal(g.Count, f.Count)
 	}
 }
 

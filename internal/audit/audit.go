@@ -436,6 +436,7 @@ func (a *Auditor) flood(at time.Time, src netip.Addr) bool {
 		if a.floodAt.IsZero() || at.Sub(a.floodAt) > floodQuiet {
 			a.floods++
 			a.floodN, a.floodSrc = 0, 0
+			a.fold(at)
 		}
 		a.floodN++
 		a.floodSrc = max(a.floodSrc, sources)
@@ -448,6 +449,30 @@ func (a *Auditor) flood(at time.Time, src netip.Addr) bool {
 		return true
 	}
 	return !a.floodAt.IsZero() && at.Sub(a.floodAt) <= time.Second
+}
+
+// fold moves the sources that appeared just before a flood was recognised
+// into the flood: their routers, prefixes and findings were its start.
+func (a *Auditor) fold(at time.Time) {
+	since := at.Add(-floodWindow)
+	gone := map[string]bool{}
+	for addr, rs := range a.routers {
+		if rs.r.Status != StatusAllowed && rs.r.RAs == 1 && !rs.r.First.Before(since) {
+			gone[addr.String()] = true
+			delete(a.routers, addr)
+			a.stats.FloodRAs++
+		}
+	}
+	for x, p := range a.prefixes {
+		if p.Count == 1 && !p.First.Before(since) && len(p.Routers) == 1 && gone[p.Routers[0].String()] {
+			delete(a.prefixes, x)
+		}
+	}
+	for k, f := range a.findings {
+		if gone[f.Router] && f.Count == 1 {
+			delete(a.findings, k)
+		}
+	}
 }
 
 // router returns the state for src, creating it within the limit.
