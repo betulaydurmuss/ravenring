@@ -24,6 +24,7 @@ func init() {
 	register(command{"neighbors", "list the addresses seen on the link", neighborsCmd})
 	register(command{"learn", "write a policy from a capture of a healthy link", learnCmd})
 	register(command{"policy", "check a policy file or print an example", policyCmd})
+	register(command{"checks", "list the findings ravenring can raise", checksCmd})
 }
 
 // loadPolicy reads the policy file named, or returns nil for none.
@@ -267,4 +268,13 @@ func policyCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	fs.Usage()
 	return errUsage
+}
+
+func checksCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("checks", stderr, "")
+	format := fs.String("format", "table", "output: table, json or markdown")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return report.Checks(stdout, *format)
 }
