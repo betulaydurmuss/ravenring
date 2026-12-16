@@ -359,7 +359,7 @@ async function neighborsPage() {
     count.textContent = `${shown.length} of ${list.length}`;
     body.replaceChildren(...shown.map((n) => h('tr', { class: 'click', onclick: () => { location.hash = `#/neighbor/${encodeURIComponent(n.addr)}`; } },
       td(neighborLink(n.addr)), td(n.scope), td(n.iid || '–'),
-      td(n.macs.map((m) => h('div', { class: 'mono small' + (n.macs.length > 1 ? ' bad-text' : '') }, m.mac))),
+      td(n.macs.length ? n.macs.map((m) => h('div', { class: 'mono small' + (n.macs.length > 1 ? ' bad-text' : '') }, m.mac)) : h('span', { class: 'muted' }, '–')),
       td(num(n.messages), 'num'), td(n.dad ? num(n.dad) : '–', 'num'), td(n.isRouter ? 'yes' : '–'), td(`${since(n.first)} – ${since(n.last)}`, 'small'))));
   };
   const search = h('input', { type: 'search', placeholder: 'address or MAC', value: ui.q, 'aria-label': 'Filter neighbors', oninput: (e) => { ui.q = e.target.value; draw(); } });
