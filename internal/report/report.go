@@ -213,6 +213,155 @@ func Routers(w io.Writer, rs []audit.Router, format string) error {
 	return err
 }
 
+// Router writes one router in full: its latest advertisement, its history
+// and the findings about it.
+func Router(w io.Writer, r audit.Router, fs []audit.Finding, format string) error {
+	if err := checkFormat(format); err != nil {
+		return err
+	}
+	mine := []audit.Finding{}
+	for _, f := range fs {
+		if f.Router == r.Addr.String() {
+			mine = append(mine, f)
+		}
+	}
+	if format == JSON {
+		return writeJSON(w, struct {
+			audit.Router
+			FindingList []audit.Finding `json:"findingList"`
+		}{r, mine})
+	}
+	md := format == Markdown
+	var b strings.Builder
+	head := func(s string) {
+		if md {
+			fmt.Fprintf(&b, "\n## %s\n\n", s)
+		} else {
+			fmt.Fprintf(&b, "\n%s\n", strings.ToUpper(s))
+		}
+	}
+	title := r.Addr.String()
+	if r.Name != "" {
+		title += " (" + r.Name + ")"
+	}
+	if md {
+		fmt.Fprintf(&b, "# %s\n\n", mdEscape(title))
+	} else {
+		fmt.Fprintf(&b, "%s\n", title)
+	}
+	fmt.Fprintf(&b, "%s, %s from %s, first %s, last %s", r.Status, plural(r.RAs, "advertisement"), macs(r.MACs), clock(r.First), clock(r.Last))
+	if r.Interval.Samples > 0 {
+		fmt.Fprintf(&b, ", every %s (%s to %s)", Dur(r.Interval.Median), Dur(r.Interval.Min), Dur(r.Interval.Max))
+	}
+	b.WriteString("\n")
+	if r.Spoofed > 0 {
+		fmt.Fprintf(&b, "%s in its name came from %s\n", plural(r.Spoofed, "advertisement"), macs(r.Impostors))
+	}
+	head("Latest advertisement")
+	rows := raRows(r.RA)
+	if md {
+		b.WriteString("| Field | Value |\n|---|---|\n")
+		for _, x := range rows {
+			fmt.Fprintf(&b, "| %s | %s |\n", x[0], mdEscape(x[1]))
+		}
+	} else {
+		tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		for _, x := range rows {
+			fmt.Fprintf(tw, "  %s\t%s\n", x[0], x[1])
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(r.Changes) > 0 {
+		head("Changes")
+		for _, c := range r.Changes {
+			fmt.Fprintf(&b, "- %s %s: %s -> %s\n", clock(c.At), c.Field, mdOr(md, c.From), mdOr(md, c.To))
+		}
+	}
+	head("Findings")
+	if len(mine) == 0 {
+		b.WriteString("None.\n")
+	}
+	for _, f := range mine {
+		fmt.Fprintf(&b, "- %s %s (%dx, last %s): %s\n", f.Level, f.Code, f.Count, clock(f.Last), mdOr(md, f.Text))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func mdOr(md bool, s string) string {
+	if md {
+		return mdEscape(s)
+	}
+	return s
+}
+
+// raRows lays out an advertisement's fields.
+func raRows(m ndp.Msg) [][2]string {
+	flags := []string{}
+	for _, f := range []struct {
+		on   bool
+		name string
+	}{{m.Managed, "managed"}, {m.Other, "other"}, {m.HomeAgent, "home agent"}, {m.Proxy, "proxy"}} {
+		if f.on {
+			flags = append(flags, f.name)
+		}
+	}
+	rows := [][2]string{
+		{"router lifetime", fmt.Sprintf("%d s", m.RouterLifetime)},
+		{"preference", m.Pref.String()},
+		{"flags", orDash(strings.Join(flags, ", "))},
+		{"hop limit", unset(uint32(m.CurHopLimit))},
+		{"reachable time", ms(m.Reachable)},
+		{"retransmit timer", ms(m.Retrans)},
+		{"MTU", unset(m.MTU)},
+	}
+	for _, p := range m.Prefixes {
+		fl := []string{}
+		if p.OnLink {
+			fl = append(fl, "L")
+		}
+		if p.Auto {
+			fl = append(fl, "A")
+		}
+		rows = append(rows, [2]string{"prefix", fmt.Sprintf("%s %s valid %s preferred %s", p.Prefix, orDash(strings.Join(fl, "")), Life(p.Valid), Life(p.Preferred))})
+	}
+	for _, rt := range m.Routes {
+		rows = append(rows, [2]string{"route", fmt.Sprintf("%s %s for %s", rt.Prefix, rt.Pref, Life(rt.Lifetime))})
+	}
+	if len(m.RDNSS) > 0 {
+		rows = append(rows, [2]string{"DNS servers", fmt.Sprintf("%s for %s", addrs(m.RDNSS), Life(m.RDNSSLifetime))})
+	}
+	if len(m.DNSSL) > 0 {
+		rows = append(rows, [2]string{"search domains", fmt.Sprintf("%s for %s", strings.Join(m.DNSSL, ", "), Life(m.DNSSLLifetime))})
+	}
+	if m.PREF64.IsValid() {
+		rows = append(rows, [2]string{"NAT64 prefix", fmt.Sprintf("%s for %s", m.PREF64, Life(m.PREF64Life))})
+	}
+	if m.Captive != "" {
+		rows = append(rows, [2]string{"captive portal", m.Captive})
+	}
+	if len(m.Unknown) > 0 {
+		rows = append(rows, [2]string{"unknown options", fmt.Sprint(m.Unknown)})
+	}
+	return rows
+}
+
+func unset(v uint32) string {
+	if v == 0 {
+		return "unspecified"
+	}
+	return fmt.Sprint(v)
+}
+
+func ms(v uint32) string {
+	if v == 0 {
+		return "unspecified"
+	}
+	return fmt.Sprintf("%d ms", v)
+}
+
 func macs(ms []packet.MAC) string {
 	s := make([]string, len(ms))
 	for i, m := range ms {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,46 @@ func TestRouters(t *testing.T) {
 	}
 	if Routers(&strings.Builder{}, nil, "csv") == nil {
 		t.Fatal("bad format accepted")
+	}
+}
+
+func TestRouter(t *testing.T) {
+	c := demoCapture(t)
+	v := c.View()
+	r, _ := c.Router(netip.MustParseAddr("fe80::1"))
+	var b strings.Builder
+	if err := Router(&b, r, v.Findings, Table); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"fe80::1 (core-gw)", "3 advertisements in its name came from 00:00:5e:00:53:ee", "LATEST ADVERTISEMENT", "router lifetime   1800 s",
+		"2001:db8:10::/64 LA valid 24h00m preferred 4h00m", "DNS servers", "CHANGES", "router-kill"} {
+		if !strings.Contains(b.String(), want) {
+			t.Fatalf("missing %q in\n%s", want, b.String())
+		}
+	}
+	var m strings.Builder
+	if err := Router(&m, r, v.Findings, Markdown); err != nil || !strings.Contains(m.String(), "| router lifetime | 1800 s |") {
+		t.Fatal(m.String(), err)
+	}
+	var j bytes.Buffer
+	if err := Router(&j, r, v.Findings, JSON); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Addr        string
+		FindingList []audit.Finding
+	}
+	if err := json.Unmarshal(j.Bytes(), &got); err != nil || got.Addr != "fe80::1" || len(got.FindingList) == 0 {
+		t.Fatal(err, got)
+	}
+	// A router with nothing against it and every option set.
+	quiet := audit.Router{Addr: netip.MustParseAddr("fe80::9"), Status: audit.StatusSeen}
+	quiet.RA.PREF64 = netip.MustParsePrefix("64:ff9b::/96")
+	quiet.RA.Captive = "https://portal.example"
+	quiet.RA.Unknown = []uint8{200}
+	b.Reset()
+	if err := Router(&b, quiet, nil, Table); err != nil || !strings.Contains(b.String(), "None.") || !strings.Contains(b.String(), "NAT64 prefix") || !strings.Contains(b.String(), "captive portal") {
+		t.Fatal(b.String(), err)
 	}
 }
 
